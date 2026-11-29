@@ -292,8 +292,10 @@
   <section class="tab" id="tab-cic">
     <div class="card">
       <div class="hd">
-        <h2>Calc CI <span class="note">· precio T+0 (CI) desde la curva T+1 · TNA simple y TEA compuesta</span></h2>
+        <h2>Calc CI <span class="note">· ponés la TNA de caución (TEA sola), elegís precio T+1 (Mid/Bid/Offer) o cargás uno a mano → CI (T+0). Comparás con el T+0 real para ver si el precio está acorde</span></h2>
         <div style="display:flex;align-items:center;gap:12px;flex-wrap:wrap">
+          <label class="caulbl">TNA caución <input id="ciTna" class="pinput" style="width:62px" inputmode="decimal">%<span class="teaconv" id="ciTeaConv"></span></label>
+          <label class="caulbl">precio T+1 <div class="toggles" id="ciPrecio" style="display:inline-flex"><button data-ps="mid" class="on">Mid</button><button data-ps="bid">Bid</button><button data-ps="offer">Offer</button></div></label>
           <label class="caulbl">d (liquidación) <input id="ciDias" class="pinput" style="width:48px" inputmode="numeric">días</label>
           <div class="toggles" id="ciFiltros"><button data-cf3="fija" class="on">Fija</button><button data-cf3="cer">CER</button><button data-cf3="dual">Dual</button><button data-cf3="all">Todas</button></div>
           <button id="ciReload" class="caubtn on">↻ actualizar</button>
@@ -815,34 +817,51 @@ document.querySelectorAll('.toggles button[data-cf]').forEach(b=>b.onclick=()=>{
 document.querySelectorAll('.toggles button[data-cm]').forEach(b=>b.onclick=()=>{state.cmetric=b.dataset.cm;document.querySelectorAll('.toggles button[data-cm]').forEach(x=>x.classList.toggle('on',x===b));renderChart3();});
 document.querySelectorAll('#filters button').forEach(b=>b.onclick=()=>{state.filter=b.dataset.f;document.querySelectorAll('#filters button').forEach(x=>x.classList.toggle('on',x===b));renderPricerList();});
 $("refreshBtn").onclick=()=>{nextAt=0;refresh(true);};
-let ciState={d:"1",filter:"fija"};
-try{const s=JSON.parse(localStorage.getItem("ciState")||"null");if(s&&typeof s==="object"){ciState={d:s.d!=null?String(s.d):"1",filter:s.filter||"fija"};}}catch(e){}
+let ciState={tna:"20.00",ps:"mid",d:"1",filter:"fija",px:{}};
+try{const s=JSON.parse(localStorage.getItem("ciState")||"null");if(s&&typeof s==="object"){ciState={tna:s.tna!=null?String(s.tna):"20.00",ps:(s.ps==="bid"||s.ps==="offer")?s.ps:"mid",d:s.d!=null?String(s.d):"1",filter:s.filter||"fija",px:(s.px&&typeof s.px==="object")?s.px:{}};}}catch(e){}
 function ciSave(){try{localStorage.setItem("ciState",JSON.stringify(ciState));}catch(e){}}
+function ciTea(tna){const r=num(tna);return isNaN(r)?null:(Math.pow(1+r/100/365,365)-1)*100;}
 let ciRows=null,ciLoading=false,ciErr=null;
 async function ciFetch(force){
   if(ciLoading)return; if(ciRows&&!force)return;
-  ciLoading=true; ciErr=null; renderCI();
-  try{const r=await jsonp("Curvas Local");const grid=toGrid(r);const seen=new Set(),out=[];
-    for(let i=6;i<grid.length;i++){const g=grid[i];if(!g)continue;const tk=(g[CL.tk]||"").trim();const tea=pct(g[CL.tea]);if(!tk||tea==null)continue;const key=tk.toUpperCase();if(seen.has(key))continue;seen.add(key);const tipo=classify(tk);if(tipo==="ref")continue;out.push({tk,tipo,px:num(g[CL.md]),tna:pct(g[CL.tna30]),tea,dias:Math.round(num(g[CL.dias]))});}
-    ciRows=out;}catch(e){ciErr=(e&&e.message)||"error";}
-  ciLoading=false; renderCI();
+  ciLoading=true;ciErr=null;renderCI();
+  try{const [clR,pnR,p0R]=await Promise.all([jsonp("Curvas Local"),jsonp("Panel"),jsonp(" Panel t+0").catch(()=>null)]);
+    const grid=toGrid(clR);const seen=new Set(),uni=[];
+    for(let i=6;i<grid.length;i++){const g=grid[i];if(!g)continue;const tk=(g[CL.tk]||"").trim();const tea=pct(g[CL.tea]);if(!tk||tea==null)continue;const key=tk.toUpperCase();if(seen.has(key))continue;seen.add(key);const tipo=classify(tk);if(tipo==="ref")continue;uni.push({tk,tipo});}
+    function pmap(R,wantBO){const pm={};if(!R)return pm;const pg=toGrid(R);for(let i=0;i<pg.length;i++){const g=pg[i];if(!g)continue;const tk=(g[PN.tk]||"").trim();if(!tk)continue;const md=num(g[PN.mid]);const o={mid:isNaN(md)?null:md};if(wantBO){const bd=num(g[PN.bid]),of=num(g[PN.offer]);o.bid=isNaN(bd)?null:bd;o.offer=isNaN(of)?null:of;}pm[tk.toUpperCase()]=o;}return pm;}
+    const p1=pmap(pnR,true), p0=pmap(p0R,false);
+    ciRows=uni.map(r=>{const a=p1[r.tk.toUpperCase()]||{},b=p0[r.tk.toUpperCase()]||{};return {tk:r.tk,tipo:r.tipo,bid:a.bid,offer:a.offer,mid:a.mid,t0:b.mid};});
+  }catch(e){ciErr=(e&&e.message)||"error";}
+  ciLoading=false;renderCI();
 }
 function ciCalc(px,rate,d,comp){if(px==null||isNaN(px)||rate==null||isNaN(rate))return null;const dd=Math.max(0,d);return comp?px/Math.pow(1+rate/100,dd/365):px/(1+rate/100*dd/365);}
+function ciPriceUsed(r){const m=num(ciState.px[r.tk]);if(!isNaN(m))return m;const v=r[ciState.ps];return (v==null||isNaN(v))?null:v;}
+function ciRowRefresh(tr,tk){const r=(ciRows||[]).find(x=>x.tk===tk);if(!r||!tr)return;let d=num(ciState.d);if(isNaN(d)||d<0)d=1;const tna=num(ciState.tna),teaV=ciTea(ciState.tna);const pu=ciPriceUsed(r);const ciT=ciCalc(pu,tna,d,false),ciE=ciCalc(pu,teaV,d,true);const f3=v=>(v==null||isNaN(v))?"—":fmtN(v,3);const a=tr.querySelector(".ci-tna"),b=tr.querySelector(".ci-tea");if(a)a.textContent=f3(ciT);if(b)b.textContent=f3(ciE);}
 function renderCI(){
+  const tf=$("ciTna"); if(tf&&document.activeElement!==tf) tf.value=(num(ciState.tna)||0).toFixed(2);
   const df=$("ciDias"); if(df&&document.activeElement!==df) df.value=String(ciState.d);
+  const teaV=ciTea(ciState.tna); const tc=$("ciTeaConv"); if(tc)tc.textContent=teaV!=null?" → TEA "+teaV.toFixed(2)+"%":"";
+  document.querySelectorAll("#ciPrecio button").forEach(b=>b.classList.toggle("on",b.dataset.ps===ciState.ps));
   document.querySelectorAll("#ciFiltros button").forEach(b=>b.classList.toggle("on",b.dataset.cf3===ciState.filter));
-  $("ciHead").innerHTML=["Ticker","T+1","TNA","TEA","CI (TNA)","CI (TEA)"].map((h,i)=>`<th style="text-align:${i===0?"left":"right"}">${h}</th>`).join("");
-  if(ciLoading&&!ciRows){$("ciBody").innerHTML=`<tr><td colspan="6" class="muted" style="padding:16px;text-align:center">Leyendo Curvas Local…</td></tr>`;$("ciFoot").innerHTML="";return;}
-  if(ciErr&&!ciRows){$("ciBody").innerHTML=`<tr><td colspan="6" class="muted" style="padding:16px;text-align:center">No se pudo leer el sheet: ${ciErr}</td></tr>`;return;}
+  $("ciHead").innerHTML=["Ticker","Bid","Offer","Mid","Precio (vos)","CI (TNA)","CI (TEA)","T+0 ref"].map((h,i)=>`<th style="text-align:${i===0?"left":"right"}">${h}</th>`).join("");
+  if(ciLoading&&!ciRows){$("ciBody").innerHTML=`<tr><td colspan="8" class="muted" style="padding:16px;text-align:center">Leyendo Curvas Local + Panel…</td></tr>`;$("ciFoot").innerHTML="";return;}
+  if(ciErr&&!ciRows){$("ciBody").innerHTML=`<tr><td colspan="8" class="muted" style="padding:16px;text-align:center">No se pudo leer el sheet: ${ciErr}</td></tr>`;return;}
   let rows=(ciRows||[]); if(ciState.filter!=="all")rows=rows.filter(r=>r.tipo===ciState.filter);
   let d=num(ciState.d); if(isNaN(d)||d<0)d=1;
-  const f3=v=>(v==null||isNaN(v))?"—":fmtN(v,3); const pc=v=>(v==null||isNaN(v))?"—":fmtN(v,2)+"%";
-  if(!rows.length){$("ciBody").innerHTML=`<tr><td colspan="6" class="muted" style="padding:16px;text-align:center">Sin instrumentos en este filtro.</td></tr>`;}
-  else{$("ciBody").innerHTML=rows.map(r=>{const ciT=ciCalc(r.px,r.tna,d,false),ciE=ciCalc(r.px,r.tea,d,true);return `<tr><td class="tk">${r.tk}</td><td style="text-align:right">${f3(r.px)}</td><td style="text-align:right">${pc(r.tna)}</td><td style="text-align:right">${pc(r.tea)}</td><td style="text-align:right">${f3(ciT)}</td><td style="text-align:right">${f3(ciE)}</td></tr>`;}).join("");}
-  $("ciFoot").innerHTML=`<b>CI = precio T+1 descontado ${d} día(s) de liquidación</b> · por <b>TNA</b> (simple): T+1 ÷ (1+TNA×d/365) · por <b>TEA</b> (compuesta): T+1 ÷ (1+TEA)^(d/365). Precio y tasas salen de <b>Curvas Local</b> (T+1), sin importar el toggle de arriba. A d=1 TNA y TEA dan casi lo mismo. Ojo: d es la diferencia de liquidación CI↔T+1 (1 normal, 3 si cruza finde), no los días al vencimiento.`;
+  const tna=num(ciState.tna);
+  const f3=v=>(v==null||isNaN(v))?"—":fmtN(v,3);
+  const pcell=(v,k)=>`<td style="text-align:right${k===ciState.ps?";font-weight:700;color:var(--accent)":""}">${f3(v)}</td>`;
+  if(!rows.length){$("ciBody").innerHTML=`<tr><td colspan="8" class="muted" style="padding:16px;text-align:center">Sin instrumentos en este filtro.</td></tr>`;}
+  else{$("ciBody").innerHTML=rows.map(r=>{const pu=ciPriceUsed(r);const ciT=ciCalc(pu,tna,d,false),ciE=ciCalc(pu,teaV,d,true);const pxv=ciState.px[r.tk]!=null?String(ciState.px[r.tk]).replace(/"/g,"&quot;"):"";return `<tr><td class="tk">${r.tk}</td>${pcell(r.bid,"bid")}${pcell(r.offer,"offer")}${pcell(r.mid,"mid")}<td style="text-align:right"><input class="pinput ci-px" data-tk="${r.tk}" style="width:72px" inputmode="decimal" value="${pxv}" placeholder="—"></td><td class="ci-tna" style="text-align:right">${f3(ciT)}</td><td class="ci-tea" style="text-align:right">${f3(ciE)}</td><td style="text-align:right">${f3(r.t0)}</td></tr>`;}).join("");
+    $("ciBody").querySelectorAll("input.ci-px").forEach(inp=>{inp.oninput=e=>{const tk=e.target.dataset.tk;ciState.px[tk]=e.target.value;ciSave();ciRowRefresh(e.target.closest("tr"),tk);};});}
+  const PS={mid:"Mid",bid:"Bid",offer:"Offer"};
+  $("ciFoot").innerHTML=`<b>CI (T+0) = precio T+1 descontado por la caución ${d} día(s)</b> · ponés la <b>TNA de caución</b> y la <b>TEA</b> sale sola (${teaV!=null?teaV.toFixed(2):"—"}%). Precio = el que cargás en <b>Precio (vos)</b>, si está vacío usa el <b>${PS[ciState.ps]}</b> del Panel (Mid=D, Bid=F, Offer=G). <b>CI (TNA)</b>=precio÷(1+TNA×d/365) · <b>CI (TEA)</b>=precio÷(1+TEA)^(d/365). Comparás el CI contra <b>T+0 ref</b> (Mid real de Panel t+0): si el T+0 real está por debajo del CI el CI cotiza barato, por encima caro. A d=1 TNA≈TEA. d = diferencia de liquidación CI↔T+1 (1 normal, 3 si cruza finde).`;
 }
+$("ciTna").oninput=e=>{ciState.tna=e.target.value;ciSave();renderCI();};
+$("ciTna").onblur=e=>{e.target.value=(num(ciState.tna)||0).toFixed(2);};
 $("ciDias").oninput=e=>{ciState.d=e.target.value;ciSave();renderCI();};
 $("ciDias").onblur=e=>{let v=num(ciState.d);if(isNaN(v)||v<0)v=1;ciState.d=String(v);e.target.value=String(v);renderCI();};
+document.querySelectorAll("#ciPrecio button").forEach(b=>b.onclick=()=>{ciState.ps=b.dataset.ps;ciSave();renderCI();});
 document.querySelectorAll("#ciFiltros button").forEach(b=>b.onclick=()=>{ciState.filter=b.dataset.cf3;ciSave();renderCI();});
 const cir=$("ciReload"); if(cir)cir.onclick=()=>ciFetch(true);
 document.querySelectorAll('#rfToggles button').forEach(b=>b.onclick=()=>setRefreshMode(+b.dataset.rf));
