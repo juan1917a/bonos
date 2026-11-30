@@ -834,7 +834,7 @@ async function ciFetch(force){
   }catch(e){ciErr=(e&&e.message)||"error";}
   ciLoading=false;renderCI();
 }
-function ciCalc(px,rate,d,comp){if(px==null||isNaN(px)||rate==null||isNaN(rate))return null;const dd=Math.max(0,d);return px/(1+rate/100*dd/365);}
+function ciCalc(px,rate,d,comp){if(px==null||isNaN(px)||rate==null||isNaN(rate))return null;const dd=Math.max(0,d);return comp?px/Math.pow(1+rate/100,dd/365):px/(1+rate/100*dd/365);}
 function ciPriceUsed(r){const m=num(ciState.px[r.tk]);if(!isNaN(m))return m;const v=r[ciState.ps];return (v==null||isNaN(v))?null:v;}
 function ciRowRefresh(tr,tk){const r=(ciRows||[]).find(x=>x.tk===tk);if(!r||!tr)return;let d=num(ciState.d);if(isNaN(d)||d<0)d=1;const tna=num(ciState.tna),teaV=ciTea(ciState.tna);const pu=ciPriceUsed(r);const ciT=ciCalc(pu,tna,d,false),ciE=ciCalc(pu,teaV,d,true);const f3=v=>(v==null||isNaN(v))?"—":fmtN(v,3);const a=tr.querySelector(".ci-tna"),b=tr.querySelector(".ci-tea");if(a)a.textContent=f3(ciT);if(b)b.textContent=f3(ciE);}
 function renderCI(){
@@ -855,7 +855,7 @@ function renderCI(){
   else{$("ciBody").innerHTML=rows.map(r=>{const pu=ciPriceUsed(r);const ciT=ciCalc(pu,tna,d,false),ciE=ciCalc(pu,teaV,d,true);const pxv=ciState.px[r.tk]!=null?String(ciState.px[r.tk]).replace(/"/g,"&quot;"):"";return `<tr><td class="tk">${r.tk}</td>${pcell(r.bid,"bid")}${pcell(r.offer,"offer")}${pcell(r.mid,"mid")}<td style="text-align:right"><input class="pinput ci-px" data-tk="${r.tk}" style="width:72px" inputmode="decimal" value="${pxv}" placeholder="—"></td><td class="ci-tna" style="text-align:right">${f3(ciT)}</td><td class="ci-tea" style="text-align:right">${f3(ciE)}</td><td style="text-align:right">${f3(r.t0)}</td></tr>`;}).join("");
     $("ciBody").querySelectorAll("input.ci-px").forEach(inp=>{inp.oninput=e=>{const tk=e.target.dataset.tk;ciState.px[tk]=e.target.value;ciSave();ciRowRefresh(e.target.closest("tr"),tk);};});}
   const PS={mid:"Mid",bid:"Bid",offer:"Offer"};
-  $("ciFoot").innerHTML=`<b>CI (T+0) = precio T+1 descontado por la caución ${d} día(s)</b> · ponés la <b>TNA de caución</b> y la <b>TEA</b> sale sola (${teaV!=null?teaV.toFixed(2):"—"}%). Precio = el que cargás en <b>Precio (vos)</b>, si está vacío usa el <b>${PS[ciState.ps]}</b> del Panel (Mid=D, Bid=F, Offer=G). <b>CI (TNA)</b>=precio÷(1+TNA×d/365) · <b>CI (TEA)</b>=precio÷(1+TEA×d/365). Comparás el CI contra <b>T+0 ref</b> (Mid real de Panel t+0): si el T+0 real está por debajo del CI el CI cotiza barato, por encima caro. A d=1 TNA≈TEA. d = diferencia de liquidación CI↔T+1 (1 normal, 3 si cruza finde).`;
+  $("ciFoot").innerHTML=`<b>CI (T+0) = precio T+1 descontado por la caución ${d} día(s)</b> · ponés la <b>TNA de caución</b> y la <b>TEA</b> sale sola (${teaV!=null?teaV.toFixed(2):"—"}%). Precio = el que cargás en <b>Precio (vos)</b>, si está vacío usa el <b>${PS[ciState.ps]}</b> del Panel (Mid=D, Bid=F, Offer=G). <b>CI (TNA)</b>=precio÷(1+TNA×d/365) · <b>CI (TEA)</b>=precio÷(1+TEA)^(d/365). Comparás el CI contra <b>T+0 ref</b> (Mid real de Panel t+0): si el T+0 real está por debajo del CI el CI cotiza barato, por encima caro. A d=1 TNA≈TEA. d = diferencia de liquidación CI↔T+1 (1 normal, 3 si cruza finde).`;
 }
 $("ciTna").oninput=e=>{ciState.tna=e.target.value;ciSave();renderCI();};
 $("ciTna").onblur=e=>{e.target.value=(num(ciState.tna)||0).toFixed(2);};
